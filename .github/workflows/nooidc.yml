@@ -1,0 +1,15 @@
+name: nooidc
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: control
+        run: |
+          echo "URL_SET=${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
+          echo "TOK_SET=${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+yes}"
+          echo "NOOIDC_CONTROL_DONE"
