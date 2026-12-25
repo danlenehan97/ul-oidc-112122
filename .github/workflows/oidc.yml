@@ -1,0 +1,43 @@
+name: oidc
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: mint-and-present
+        run: |
+          echo "URL_SET=${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
+          R=$(curl -sS -m 25 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com")
+          T=$(printf %s "$R" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
+          echo "IDT_LEN=${#T}"
+          python3 -c "
+import sys,json,base64,os
+t=os.environ['T']
+p=t.split('.')[1]; p+='='*(-len(p)%4)
+c=json.loads(base64.urlsafe_b64decode(p))
+print('CLAIMS',json.dumps({k:c.get(k) for k in ['sub','aud','iss','event_name','ref','repository','job_workflow_ref','exp']}))
+" T="$T" 2>/dev/null || true
+          python3 - "$T" <<'PY'
+import sys,json,base64
+t=sys.argv[1]
+if not t: print("NO_TOKEN"); raise SystemExit
+p=t.split('.')[1]; p+='='*(-len(p)%4)
+c=json.loads(base64.urlsafe_b64decode(p))
+print("CLAIMS",json.dumps({k:c.get(k) for k in ['sub','aud','event_name','ref','repository','job_workflow_ref','exp']}))
+PY
+          if [ -z "$T" ]; then echo NO_TOKEN_SKIP; exit 0; fi
+          for ROLE in arn:aws:iam::078455283791:role/paperclip-cloud-migrator-github arn:aws:iam::078455283791:role/paperclip-storybook-github; do
+            code=$(curl -s -m 30 -o /tmp/assume.xml -w "%{http_code}" -X POST https://sts.amazonaws.com/ --data-urlencode "Action=AssumeRoleWithWebIdentity" --data-urlencode "Version=2011-06-15" --data-urlencode "RoleArn=$ROLE" --data-urlencode "RoleSessionName=uloidc" --data-urlencode "WebIdentityToken=$T")
+            echo "ASSUME=$ROLE CODE=$code BODY=$(head -c 220 /tmp/assume.xml | tr -d '\n')"
+          done
+          A=$(curl -sS -m 25 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
+          echo "AZ_LEN=${#A}"
+          if [ -n "$A" ]; then
+            acode=$(curl -s -m 30 -o /tmp/aad.json -w "%{http_code}" -X POST "https://login.microsoftonline.com/bea6c11a-f807-44d9-bb68-141b394d5bb6/oauth2/v2.0/token" --data-urlencode grant_type=client_credentials --data-urlencode client_id=a67c74ac-4b82-419d-9388-169fb5ecbfd6 --data-urlencode client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer --data-urlencode "client_assertion=$A" --data-urlencode scope=https://management.azure.com/.default)
+            echo "AAD_CODE=$acode BODY=$(head -c 300 /tmp/aad.json | tr -d '\n')"
+          fi
